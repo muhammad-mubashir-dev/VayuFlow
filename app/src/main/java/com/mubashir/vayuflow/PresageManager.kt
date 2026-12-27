@@ -25,6 +25,8 @@ data class VitalsUiState(
     val breathingRate: Float? = null,
     val hrvRmssd: Float? = null,
     val latestChestWave: Float = 0f,
+    val isBlinkDetected: Boolean = false,
+    val blinkCount: Int = 0,
     val errorMessage: String? = null,
 )
 
@@ -39,6 +41,7 @@ class PresageManager {
 
     private var lastCardioTimestamp = 0L
     private var lastBreathingTimestamp = 0L
+    private var lastBlinkTimestamp = 0L
 
     private val processingStatusObserver = Observer<ProcessingStatus> { status ->
         _uiState.value = _uiState.value.copy(status = status.name)
@@ -113,6 +116,18 @@ class PresageManager {
                 _uiState.value = _uiState.value.copy(
                     breathingRate = latestBreath.value,
                     latestChestWave = latestWave?.value ?: 0f,
+                )
+            }
+        }
+
+        if (metrics.hasFace()) {
+            val face = metrics.face
+            val latestBlink = face.blinkingList.lastOrNull()
+            if (latestBlink != null && latestBlink.detected && latestBlink.timestamp > lastBlinkTimestamp) {
+                lastBlinkTimestamp = latestBlink.timestamp
+                _uiState.value = _uiState.value.copy(
+                    isBlinkDetected = true,
+                    blinkCount = _uiState.value.blinkCount + 1,
                 )
             }
         }

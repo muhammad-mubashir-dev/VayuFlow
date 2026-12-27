@@ -65,10 +65,18 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.core.content.edit
 import com.mubashir.vayuflow.ui.ConsentGateScreen
+import com.mubashir.vayuflow.ui.SkyGliderGameScreen
 import com.mubashir.vayuflow.ui.theme.VayuFlowTheme
 
 private const val PREFS_NAME = "vayu_flow_prefs"
 private const val KEY_CONSENT_GIVEN = "key_consent_given"
+
+enum class AppScreen {
+    Consent,
+    CameraPermission,
+    Dashboard,
+    Game
+}
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -85,6 +93,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun VayuFlowMainApp() {
     val context = LocalContext.current
+    val presageManager = remember { PresageManager() }
 
     var hasUserConsented by remember {
         mutableStateOf(getStoredConsent(context))
@@ -94,49 +103,83 @@ fun VayuFlowMainApp() {
         mutableStateOf(checkCameraPermission(context))
     }
 
+    var currentScreen by remember {
+        mutableStateOf(
+            when {
+                !hasUserConsented -> AppScreen.Consent
+                !isCameraPermissionGranted -> AppScreen.CameraPermission
+                else -> AppScreen.Dashboard
+            }
+        )
+    }
+
     val cameraPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { isGranted ->
         isCameraPermissionGranted = isGranted
+        if (isGranted && hasUserConsented) {
+            currentScreen = AppScreen.Dashboard
+        }
     }
 
-    if (!hasUserConsented) {
-        // Feature 1: Explicit Privacy & Consent Gate
-        ConsentGateScreen(
-            onAgreeAndEnableCamera = {
-                setStoredConsent(context, true)
-                hasUserConsented = true
-                if (!isCameraPermissionGranted) {
-                    cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+    when (currentScreen) {
+        AppScreen.Consent -> {
+            ConsentGateScreen(
+                onAgreeAndEnableCamera = {
+                    setStoredConsent(context, true)
+                    hasUserConsented = true
+                    if (!isCameraPermissionGranted) {
+                        currentScreen = AppScreen.CameraPermission
+                        cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                    } else {
+                        currentScreen = AppScreen.Dashboard
+                    }
                 }
-            }
-        )
-    } else if (!isCameraPermissionGranted) {
-        // Permission Request State
-        CameraPermissionRequiredScreen(
-            onRequestPermission = {
-                cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
-            },
-            onRevokeConsent = {
-                setStoredConsent(context, false)
-                hasUserConsented = false
-            }
-        )
-    } else {
-        // Main Active Dashboard (Production-Ready User Interface)
-        VayuFlowActiveDashboard(
-            onResetPrivacyConsent = {
-                setStoredConsent(context, false)
-                hasUserConsented = false
-            }
-        )
+            )
+        }
+
+        AppScreen.CameraPermission -> {
+            CameraPermissionRequiredScreen(
+                onRequestPermission = {
+                    cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                },
+                onRevokeConsent = {
+                    setStoredConsent(context, false)
+                    hasUserConsented = false
+                    currentScreen = AppScreen.Consent
+                }
+            )
+        }
+
+        AppScreen.Dashboard -> {
+            VayuFlowActiveDashboard(
+                onStartSession = {
+                    currentScreen = AppScreen.Game
+                },
+                onResetPrivacyConsent = {
+                    setStoredConsent(context, false)
+                    hasUserConsented = false
+                    currentScreen = AppScreen.Consent
+                }
+            )
+        }
+
+        AppScreen.Game -> {
+            // Feature 2: Live Biofeedback Sky-Glider Game (Hands-Free)
+            SkyGliderGameScreen(
+                presageManager = presageManager,
+                onBackToHome = {
+                    currentScreen = AppScreen.Dashboard
+                }
+            )
+        }
     }
 }
 
 @Composable
 fun CameraPermissionRequiredScreen(
     onRequestPermission: () -> Unit,
-    onRevokeConsent: () -> Unit
+    onRevokeConsent: () -> Unit,
 ) {
     val darkBgGradient = Brush.verticalGradient(
         colors = listOf(
@@ -237,7 +280,8 @@ fun CameraPermissionRequiredScreen(
 
 @Composable
 fun VayuFlowActiveDashboard(
-    onResetPrivacyConsent: () -> Unit
+    onStartSession: () -> Unit,
+    onResetPrivacyConsent: () -> Unit,
 ) {
     val darkBgGradient = Brush.verticalGradient(
         colors = listOf(
@@ -385,7 +429,7 @@ fun VayuFlowActiveDashboard(
 
                 // Production-Ready Launch Button
                 Button(
-                    onClick = { /* Will launch Biofeedback Sky-Glider Game */ },
+                    onClick = onStartSession,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(54.dp),
