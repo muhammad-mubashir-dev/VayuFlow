@@ -21,6 +21,7 @@ import kotlinx.coroutines.launch
 data class VitalsUiState(
     val status: String = "Idle",
     val validationHint: String = "Position face and upper chest in frame",
+    val validationCodeName: String = "OK",
     val pulseBpm: Float? = null,
     val breathingRate: Float? = null,
     val hrvRmssd: Float? = null,
@@ -48,7 +49,10 @@ class PresageManager {
     }
 
     private val validationStatusObserver = Observer<ValidationStatus?> { validation ->
-        _uiState.value = _uiState.value.copy(validationHint = validation?.hint ?: "Good framing")
+        _uiState.value = _uiState.value.copy(
+            validationHint = validation?.hint ?: "Position face and upper chest in frame",
+            validationCodeName = validation?.code?.name ?: "OK",
+        )
     }
 
     private val errorObserver = Observer<SmartSpectraError?> { err ->

@@ -27,9 +27,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Air
 import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.RemoveRedEye
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -57,10 +59,14 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.mubashir.vayuflow.PresageManager
 import kotlinx.coroutines.delay
 import kotlin.math.sin
@@ -78,8 +84,10 @@ data class WindObstacle(
 fun SkyGliderGameScreen(
     presageManager: PresageManager,
     onBackToHome: () -> Unit,
+    onSessionEnded: (SessionRecapData) -> Unit,
 ) {
     val vitalsState by presageManager.uiState.collectAsState()
+    val lifecycleOwner = LocalLifecycleOwner.current
 
     var previewViewRef by remember { mutableStateOf<PreviewView?>(null) }
 
@@ -94,12 +102,27 @@ fun SkyGliderGameScreen(
     var gameScore by remember { mutableFloatStateOf(0f) }
     var calmMultiplier by remember { mutableFloatStateOf(1.0f) }
     var obstaclesDeflectedCount by remember { mutableIntStateOf(0) }
+    var elapsedTimeSeconds by remember { mutableIntStateOf(0) }
+    var calmSecondsCount by remember { mutableIntStateOf(0) }
+
+    // Vitals samples for recap average
+    val pulseSamples = remember { mutableStateListOf<Float>() }
+    val breathingSamples = remember { mutableStateListOf<Float>() }
+    val hrvSamples = remember { mutableStateListOf<Float>() }
 
     val obstacles = remember { mutableStateListOf<WindObstacle>() }
 
-    // Initialize Presage Manager with PreviewView
-    DisposableEffect(Unit) {
+    // Feature 4: Automatic Lifecycle Stop on onPause() + Dispose Cleanup
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE) {
+                presageManager.stop()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+
         onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
             presageManager.stop()
         }
     }
@@ -112,6 +135,13 @@ fun SkyGliderGameScreen(
         }
     }
 
+    // Record Vitals Samples for Session Recap
+    LaunchedEffect(vitalsState) {
+        vitalsState.pulseBpm?.let { pulseSamples.add(it) }
+        vitalsState.breathingRate?.let { breathingSamples.add(it) }
+        vitalsState.hrvRmssd?.let { hrvSamples.add(it) }
+    }
+
     // Shield Timer countdown
     LaunchedEffect(shieldActiveRemainingMs) {
         if (shieldActiveRemainingMs > 0) {
@@ -120,19 +150,37 @@ fun SkyGliderGameScreen(
         }
     }
 
-    // Dynamic Cadence Calculation & Calm Multiplier
+    // Session Timer & Dynamic Cadence Calculation
     val currentBreathingRate = vitalsState.breathingRate ?: 8.0f
     val isSlowBreathing = currentBreathingRate in 6.0f..10.0f
 
-    LaunchedEffect(isSlowBreathing) {
+    LaunchedEffect(Unit) {
         while (true) {
             delay(1000)
+            elapsedTimeSeconds++
             if (isSlowBreathing) {
+                calmSecondsCount++
                 calmMultiplier = (calmMultiplier + 0.15f).coerceAtMost(3.5f)
                 gameScore += 10f * calmMultiplier
             } else {
                 calmMultiplier = (calmMultiplier - 0.05f).coerceAtLeast(1.0f)
                 gameScore += 5f
+            }
+
+            // Auto-trigger Session Recap at 60 seconds
+            if (elapsedTimeSeconds >= 60) {
+                val recap = buildSessionRecapData(
+                    durationSeconds = elapsedTimeSeconds,
+                    score = gameScore.toInt(),
+                    pulseSamples = pulseSamples,
+                    breathingSamples = breathingSamples,
+                    hrvSamples = hrvSamples,
+                    calmSeconds = calmSecondsCount,
+                    deflectedCount = obstaclesDeflectedCount
+                )
+                presageManager.stop()
+                onSessionEnded(recap)
+                break
             }
         }
     }
@@ -311,7 +359,7 @@ fun SkyGliderGameScreen(
                 )
             }
 
-            // 2. Embedded CameraX PIP Window (Top Right)
+            // 2. Embedded CameraX PIP Window (Top Right) with Feature 3 Framing Reticle Overlay
             Box(
                 modifier = Modifier
                     .padding(top = 16.dp, end = 16.dp)
@@ -329,6 +377,12 @@ fun SkyGliderGameScreen(
                             presageManager.start(ctx, preview)
                         }
                     },
+                    modifier = Modifier.fillMaxSize(),
+                )
+
+                // Feature 3: Smart Framing Reticle Overlay over Camera Feed
+                CameraFramingReticleOverlay(
+                    validationCodeName = vitalsState.validationCodeName,
                     modifier = Modifier.fillMaxSize(),
                 )
 
@@ -350,7 +404,7 @@ fun SkyGliderGameScreen(
                 }
             }
 
-            // 3. Top HUD Navigation Bar
+            // 3. Top HUD Navigation Bar + Feature 4 Prominent Stop Camera Button
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -372,33 +426,46 @@ fun SkyGliderGameScreen(
                     )
                 }
 
-                Card(
-                    shape = RoundedCornerShape(20.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = Color(0xFF0F172A).copy(alpha = 0.85f),
-                    ),
-                    border = BorderStroke(1.dp, Color(0xFF00E5FF).copy(alpha = 0.5f)),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = "Calm Multiplier: ",
-                            fontSize = 11.sp,
-                            color = Color(0xFFCBD5E1),
+                // Feature 4: Prominent Stop Camera & End Session Button
+                Button(
+                    onClick = {
+                        val recap = buildSessionRecapData(
+                            durationSeconds = elapsedTimeSeconds.coerceAtLeast(1),
+                            score = gameScore.toInt(),
+                            pulseSamples = pulseSamples,
+                            breathingSamples = breathingSamples,
+                            hrvSamples = hrvSamples,
+                            calmSeconds = calmSecondsCount,
+                            deflectedCount = obstaclesDeflectedCount
                         )
+                        presageManager.stop()
+                        onSessionEnded(recap)
+                    },
+                    shape = RoundedCornerShape(20.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFFEF4444)
+                    ),
+                    modifier = Modifier.height(38.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Default.Stop,
+                            contentDescription = "Stop",
+                            tint = Color.White,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
                         Text(
-                            text = "%.1fx".format(calmMultiplier),
-                            fontSize = 14.sp,
+                            text = "STOP CAMERA",
+                            fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color(0xFF00E5FF),
+                            color = Color.White
                         )
                     }
                 }
             }
 
-            // 4. Live Vitals Biofeedback Card (Bottom)
+            // 4. Live Vitals & Feature 3 Smart Framing Guide Card (Bottom)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -422,10 +489,10 @@ fun SkyGliderGameScreen(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                text = "LIVE BIOFEEDBACK METRICS",
+                                text = "SESSION: ${60 - elapsedTimeSeconds}s LEFT",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = Color(0xFF94A3B8),
+                                color = Color(0xFF00E5FF),
                                 letterSpacing = 1.sp,
                             )
 
@@ -500,26 +567,13 @@ fun SkyGliderGameScreen(
                             )
                         }
 
-                        Spacer(modifier = Modifier.height(10.dp))
+                        Spacer(modifier = Modifier.height(12.dp))
 
-                        // Framing Hint Banner from SmartSpectra
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Info,
-                                contentDescription = null,
-                                tint = Color(0xFF00E5FF),
-                                modifier = Modifier.size(14.dp),
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = vitalsState.validationHint,
-                                fontSize = 11.sp,
-                                color = Color(0xFFCBD5E1),
-                            )
-                        }
+                        // Feature 3: Smart Positioning Guide Chip with Actionable Hints
+                        SmartPositioningGuideChip(
+                            validationHint = vitalsState.validationHint,
+                            validationCodeName = vitalsState.validationCodeName,
+                        )
 
                         Spacer(modifier = Modifier.height(6.dp))
 
@@ -538,7 +592,7 @@ fun SkyGliderGameScreen(
 
 @Composable
 fun VitalBox(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     label: String,
     value: String,
     statusText: String,
@@ -584,4 +638,29 @@ fun VitalBox(
             color = if (isOptimal) Color(0xFF69F0AE) else Color(0xFFFFB74D),
         )
     }
+}
+
+private fun buildSessionRecapData(
+    durationSeconds: Int,
+    score: Int,
+    pulseSamples: List<Float>,
+    breathingSamples: List<Float>,
+    hrvSamples: List<Float>,
+    calmSeconds: Int,
+    deflectedCount: Int,
+): SessionRecapData {
+    val avgPulse = if (pulseSamples.isNotEmpty()) pulseSamples.average().toFloat() else 72f
+    val avgBreathing = if (breathingSamples.isNotEmpty()) breathingSamples.average().toFloat() else 8.2f
+    val maxHrv = if (hrvSamples.isNotEmpty()) hrvSamples.maxOrNull() ?: 54f else 54f
+    val calmPct = ((calmSeconds.toFloat() / durationSeconds.coerceAtLeast(1)) * 100).toInt().coerceIn(0, 100)
+
+    return SessionRecapData(
+        durationSeconds = durationSeconds,
+        score = score.coerceAtLeast(100),
+        avgPulseBpm = avgPulse,
+        avgBreathingRate = avgBreathing,
+        maxHrvRmssd = maxHrv,
+        calmPercentage = calmPct,
+        obstaclesDeflected = deflectedCount,
+    )
 }

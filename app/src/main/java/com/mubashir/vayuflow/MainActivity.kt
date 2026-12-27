@@ -65,6 +65,8 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.core.content.edit
 import com.mubashir.vayuflow.ui.ConsentGateScreen
+import com.mubashir.vayuflow.ui.SessionRecapData
+import com.mubashir.vayuflow.ui.SessionRecapScreen
 import com.mubashir.vayuflow.ui.SkyGliderGameScreen
 import com.mubashir.vayuflow.ui.theme.VayuFlowTheme
 
@@ -75,7 +77,8 @@ enum class AppScreen {
     Consent,
     CameraPermission,
     Dashboard,
-    Game
+    Game,
+    Recap
 }
 
 class MainActivity : ComponentActivity() {
@@ -101,6 +104,10 @@ fun VayuFlowMainApp() {
 
     var isCameraPermissionGranted by remember {
         mutableStateOf(checkCameraPermission(context))
+    }
+
+    var lastRecapData by remember {
+        mutableStateOf(SessionRecapData())
     }
 
     var currentScreen by remember {
@@ -165,10 +172,27 @@ fun VayuFlowMainApp() {
         }
 
         AppScreen.Game -> {
-            // Feature 2: Live Biofeedback Sky-Glider Game (Hands-Free)
+            // Feature 2 & 3 & 4: Biofeedback Sky-Glider Game + Framing Guide + Session Stop
             SkyGliderGameScreen(
                 presageManager = presageManager,
                 onBackToHome = {
+                    currentScreen = AppScreen.Dashboard
+                },
+                onSessionEnded = { recap ->
+                    lastRecapData = recap
+                    currentScreen = AppScreen.Recap
+                }
+            )
+        }
+
+        AppScreen.Recap -> {
+            // Feature 4: 60-Second In-Memory Session Recap
+            SessionRecapScreen(
+                recapData = lastRecapData,
+                onStartNewSession = {
+                    currentScreen = AppScreen.Game
+                },
+                onReturnToHome = {
                     currentScreen = AppScreen.Dashboard
                 }
             )
